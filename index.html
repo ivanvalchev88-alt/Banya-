@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="UTF-8">
+<title>3D Баня 143×162×230 — коригирана ориентация</title>
+<style>
+  body{margin:0;overflow:hidden;background:#000;font-family:-apple-system,sans-serif;color:#fff}
+  #ui{position:fixed;top:12px;left:12px;z-index:10;display:flex;flex-wrap:wrap;gap:6px;max-width:96vw}
+  button{background:rgba(30,30,30,.85);color:#fff;border:1px solid #555;padding:8px 14px;border-radius:8px;cursor:pointer;font-size:13px;backdrop-filter:blur(8px)}
+  button:hover{background:rgba(60,60,60,.9)}
+  button.active{background:#c17a3f;border-color:#c17a3f;color:#fff}
+  #saveBtn{background:#2a9d6e;border-color:#2a9d6e;font-weight:600}
+  #saveBtn:hover{background:#34b87e}
+  #info{position:fixed;bottom:12px;left:12px;font-size:11px;background:rgba(0,0,0,.65);padding:6px 12px;border-radius:6px}
+  #loading{position:fixed;inset:0;background:#111;display:flex;align-items:center;justify-content:center;z-index:100;font-size:14px;color:#aaa}
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="loading">Зареждане…</div>
+<div id="ui">
+  <button id="cam1" class="active">От входа</button>
+  <button id="cam2">От душ зоната</button>
+  <button id="cam3">Към моноблока</button>
+  <button id="cam4">Към мивката</button>
+  <button id="cam5">План отгоре</button>
+  <button id="cam6">Изометрия</button>
+  <button id="toggleBtn" style="background:#2a6f4e;border-color:#2a6f4e">Кабина: ЗАТВОРЕНА</button>
+  <button id="saveBtn">💾 Save PNG</button>
+</div>
+<div id="info">Влачи за въртене • Скрол за приближаване • Дясно копче за пано</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+// ===== КООРДИНАТНА СИСТЕМА =====
+// X: 0..1.43 (ляво -> дясно)
+// Y: 0..2.30 (под -> таван)
+// Z: 0..1.62 (горна стена/прозорец -> вход)  <-- ВАЖНО: Z=0 е горната стена,
+//     така че гледайки от входа (-Z посока), +X е ОТДЯСНО (без огледалност)
+const W = 1.43, D = 1.62, H = 2.30;
+
+const renderer = new THREE.WebGLRenderer({ antialias:true, preserveDrawingBuffer:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(78, innerWidth/innerHeight, 0.01, 30);
+camera.position.set(0.95, 1.55, 1.50);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0.72, 1.10, 0.65);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 0.3;
+controls.maxDistance = 5;
+controls.maxPolarAngle = Math.PI * 0.98;
+
+// ===== ТЕКСТУРИ =====
+function makeWoodCanvas(planks=5, base=[150,105,60], grout=[35,20,10]) {
+  const c = document.createElement('canvas'); c.width=512; c.height=512;
+  const ctx = c.getContext('2d');
+  const ph = 512/planks;
+  for (let i=0;i<planks;i++){
+    const y=i*ph, v=(Math.random()-0.5)*25;
+    ctx.fillStyle = `rgb(${base[0]+v},${base[1]+v*0.7},${base[2]+v*0.5})`;
+    ctx.fillRect(0,y,512,ph);
+    for (let g=0;g<45;g++){
+      ctx.strokeStyle = `rgba(${grout[0]},${grout[1]},${grout[2]},${Math.random()*0.35})`;
+      ctx.lineWidth = Math.random()*1.8+0.3;
+      const gy = y+Math.random()*ph;
+      ctx.beginPath(); ctx.moveTo(0,gy);
+      ctx.bezierCurveTo(150,gy+Math.random()*6-3,360,gy+Math.random()*6-3,512,gy+Math.random()*2-1);
+      ctx.stroke();
+    }
+    if (Math.random()<0.3){
+      const kx=Math.random()*512, ky=y+ph*0.5;
+      const g=ctx.createRadialGradient(kx,ky,0,kx,ky,10);
+      g.addColorStop(0,'rgba(40,22,10,0.7)'); g.addColorStop(1,'rgba(40,22,10,0)');
+      ctx.fillStyle=g; ctx.beginPath(); ctx.arc(kx,ky,10,0,6.3); ctx.fill();
+    }
+    ctx.fillStyle=`rgb(${grout[0]},${grout[1]},${grout[2]})`;
+    ctx.fillRect(0,y+ph-3,512,3);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS=t.wrapT=THREE.RepeatWrapping; t.colorSpace=THREE.SRGBColorSpace; t.anisotropy=8;
+  return t;
+}
+function makeWoodBump(planks=5) {
+  const c=document.createElement('canvas'); c.width=512; c.height=512;
+  const ctx=c.getContext('2d'); ctx.fillStyle='#888'; ctx.fillRect(0,0,512,512);
+  const ph=512/planks;
+  for (let i=0;i<planks;i++){
+    const y=i*ph;
+    ctx.fillStyle='#666'; ctx.fillRect(0,y+ph-3,512,3);
+    for (let g=0;g<40;g++){ ctx.fillStyle=`rgba(255,255,255,${Math.random()*0.15})`; ctx.fillRect(0,y+Math.random()*ph,512,1); }
+  }
+  const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping; return t;
+}
+function makePlasterCanvas() {
+  const c=document.createElement('canvas'); c.width=256; c.height=256;
+  const ctx=c.getContext('2d'); ctx.fillStyle='#f6f0e8'; ctx.fillRect(0,0,256,256);
+  for (let i=0;i<6000;i++){
+    ctx.fillStyle=`rgba(${210+Math.random()*30|0},${200+Math.random()*30|0},${188+Math.random()*30|0},0.18)`;
+    ctx.fillRect(Math.random()*256,Math.random()*256,2,2);
+  }
+  const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.colorSpace=THREE.SRGBColorSpace; return t;
+}
+
+const woodFloorTex = makeWoodCanvas(6,[125,88,52],[45,28,15]); woodFloorTex.repeat.set(3,3.5);
+const woodFloorBump = makeWoodBump(6); woodFloorBump.repeat.set(3,3.5);
+const woodWallTex = makeWoodCanvas(5,[155,110,68],[70,45,25]); woodWallTex.repeat.set(1,3);
+const woodWallBump = makeWoodBump(5); woodWallBump.repeat.set(1,3);
+const plasterTex = makePlasterCanvas(); plasterTex.repeat.set(2,2);
+const woodCounterTex = makeWoodCanvas(3,[140,95,55],[55,35,20]); woodCounterTex.repeat.set(1,1.5);
+
+// ===== МАТЕРИАЛИ =====
+const matWall = new THREE.MeshStandardMaterial({map:plasterTex, roughness:0.92, metalness:0, envMapIntensity:0.4});
+const matWoodWall = new THREE.MeshStandardMaterial({map:woodWallTex, bumpMap:woodWallBump, bumpScale:0.004, roughness:0.55, metalness:0.02, envMapIntensity:0.7});
+const matWoodFloor = new THREE.MeshStandardMaterial({map:woodFloorTex, bumpMap:woodFloorBump, bumpScale:0.005, roughness:0.48, metalness:0.02, envMapIntensity:0.8});
+const matBlackMetal = new THREE.MeshStandardMaterial({color:0x161616, roughness:0.38, metalness:0.85, envMapIntensity:1.1});
+const matCeramic = new THREE.MeshPhysicalMaterial({color:0xffffff, roughness:0.15, metalness:0, clearcoat:1.0, clearcoatRoughness:0.08, envMapIntensity:1.0});
+const matGlass = new THREE.MeshPhysicalMaterial({color:0xe8f4f0, roughness:0.02, metalness:0, transmission:0.92, ior:1.52, thickness:0.008, transparent:true, opacity:1, envMapIntensity:1.0, side:THREE.DoubleSide, clearcoat:1.0, clearcoatRoughness:0.02});
+const matWoodCounter = new THREE.MeshStandardMaterial({map:woodCounterTex, roughness:0.45, metalness:0.02, envMapIntensity:0.9});
+const matGreyStone = new THREE.MeshStandardMaterial({color:0x9a9c9e, roughness:0.4, metalness:0.05, envMapIntensity:0.9});
+const matMirror = new THREE.MeshStandardMaterial({color:0xffffff, roughness:0.02, metalness:1.0, envMapIntensity:1.3});
+const matFrostedGlass = new THREE.MeshPhysicalMaterial({color:0xdce6ec, roughness:0.75, metalness:0, transmission:0.55, ior:1.5, thickness:0.005, transparent:true, opacity:0.9, side:THREE.DoubleSide});
+const matLED = new THREE.MeshStandardMaterial({color:0xffd8a8, emissive:0xffb877, emissiveIntensity:2.5, roughness:0.5});
+const matLEDSoft = new THREE.MeshStandardMaterial({color:0xfff2e0, emissive:0xffc88a, emissiveIntensity:1.2, roughness:0.6});
+
+// ===== ОСВЕТЛЕНИЕ =====
+scene.add(new THREE.HemisphereLight(0xfff2e0, 0x504030, 0.35));
+
+// Дневна светлина от прозореца (той е на Z=0, X=0.10..0.50)
+const windowLight = new THREE.DirectionalLight(0xfff5e8, 2.2);
+windowLight.position.set(0.30, 1.80, -1.2);
+windowLight.target.position.set(0.55, 0.80, 1.0);
+windowLight.castShadow = true;
+windowLight.shadow.mapSize.set(2048,2048);
+windowLight.shadow.camera.left=-1.5; windowLight.shadow.camera.right=1.5;
+windowLight.shadow.camera.top=1.5; windowLight.shadow.camera.bottom=-1.5;
+windowLight.shadow.camera.near=0.5; windowLight.shadow.camera.far=6;
+windowLight.shadow.bias=-0.0005; windowLight.shadow.radius=3;
+scene.add(windowLight); scene.add(windowLight.target);
+
+// 4 лунички (топли)
+const downlightPositions = [
+  [0.25, 2.22, 1.27, 0xffd9ad, 4.0], // над мивката
+  [0.30, 2.22, 0.28, 0xffd9ad, 3.5], // над моноблока
+  [0.90, 2.22, 1.42, 0xffd9ad, 3.0], // вход
+  [0.98, 2.22, 0.60, 0xffd9ad, 4.5], // душ зона
+];
+for (const [x,y,z,c,i] of downlightPositions){
+  const l = new THREE.PointLight(c, i, 3.2, 2); l.position.set(x,y,z); scene.add(l);
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(0.025,16), matLEDSoft);
+  disc.rotation.x = Math.PI/2; disc.position.set(x, H-0.005, z); scene.add(disc);
+}
+// LED ивици по тавана (до горна стена Z=0.03 и до вход Z=1.59)
+const strip1 = new THREE.Mesh(new THREE.BoxGeometry(W-0.06, 0.008, 0.015), matLEDSoft);
+strip1.position.set(W/2, H-0.015, 0.03); scene.add(strip1);
+const strip2 = strip1.clone(); strip2.position.z = D-0.03; scene.add(strip2);
+
+// ===== ПОД, ТАВАН =====
+const floor = new THREE.Mesh(new THREE.BoxGeometry(W,0.02,D), matWoodFloor);
+floor.position.set(W/2, -0.01, D/2); floor.receiveShadow=true; scene.add(floor);
+
+const ceiling = new THREE.Mesh(new THREE.BoxGeometry(W,0.02,D), matWall);
+ceiling.position.set(W/2, H+0.01, D/2); ceiling.receiveShadow=true; scene.add(ceiling);
+
+function addWall(w,h,d,x,y,z,mat,cast=true){
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
+  m.position.set(x,y,z); m.receiveShadow=true; m.castShadow=cast; scene.add(m); return m;
+}
+
+// Лява стена x=0 (светла)
+addWall(0.02,H,D,-0.01,H/2,D/2,matWall,false);
+// Дясна стена x=1.43: долна част (Z=1.20..1.62, светла), душ зона (Z=0..1.20, дървена)
+addWall(0.02,H,0.42,W+0.01,H/2,1.41,matWall,false);
+addWall(0.02,H,1.20,W+0.01,H/2,0.60,matWoodWall,false);
+
+// Горна стена z=0 — с прозорец X=0.10..0.50, Y=1.34..2.24
+addWall(0.10,H,0.02,0.05,H/2,-0.01,matWoodWall,false);
+addWall(W-0.50,H,0.02,0.50+(W-0.50)/2,H/2,-0.01,matWoodWall,false);
+addWall(0.40,1.34,0.02,0.30,0.67,-0.01,matWoodWall,false);
+addWall(0.40,H-2.24,0.02,0.30,2.24+(H-2.24)/2,-0.01,matWoodWall,false);
+
+// Прозорец 40×90 — черна дограма, матирано стъкло, накланящо се
+const winFrame = new THREE.Mesh(new THREE.BoxGeometry(0.42,0.92,0.03), matBlackMetal);
+winFrame.position.set(0.30, 1.79, 0.005); winFrame.castShadow=true; scene.add(winFrame);
+const winGlass = new THREE.Mesh(new THREE.BoxGeometry(0.38,0.88,0.008), matFrostedGlass);
+winGlass.position.set(0.30, 1.79, 0.018); scene.add(winGlass);
+const winHandle = new THREE.Mesh(new THREE.BoxGeometry(0.01,0.10,0.02), matBlackMetal);
+winHandle.position.set(0.50, 1.55, 0.008); scene.add(winHandle);
+
+// Долна стена z=1.62: 57 см ляво + вход 73 + 13 см дясно
+addWall(0.57,H,0.02,0.285,H/2,1.63,matWall,false);
+addWall(0.13,H,0.02,1.365,H/2,1.63,matWall,false);
+
+// ===== ВЕНТИЛАТОР + КОНТАКТ =====
+const fanBack = new THREE.Mesh(new THREE.CylinderGeometry(0.055,0.055,0.015,24), matBlackMetal);
+fanBack.rotation.x = Math.PI/2; fanBack.position.set(0.30, 2.00, 1.608); scene.add(fanBack);
+const fanRing = new THREE.Mesh(new THREE.TorusGeometry(0.05,0.006,8,24), matBlackMetal);
+fanRing.position.set(0.30, 2.00, 1.598); scene.add(fanRing);
+for (let i=0;i<5;i++){
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.008,0.045,0.002), matBlackMetal);
+  blade.position.set(0.30, 2.00, 1.595);
+  blade.rotation.z = (i/5)*Math.PI*2; scene.add(blade);
+}
+const socketBase = new THREE.Mesh(new THREE.BoxGeometry(0.08,0.08,0.012), matBlackMetal);
+socketBase.position.set(0.25, 1.20, 1.608); scene.add(socketBase);
+
+// ===== ШКАФ + МИВКА + ОГЛЕДАЛО (лява стена, Z≈1.27) =====
+const cabinet = new THREE.Mesh(new RoundedBoxGeometry(0.45,0.68,0.70,4,0.006), matBlackMetal);
+cabinet.position.set(0.225, 0.90-0.34, 1.27); cabinet.castShadow=true; cabinet.receiveShadow=true; scene.add(cabinet);
+
+const counter = new THREE.Mesh(new RoundedBoxGeometry(0.46,0.035,0.71,4,0.004), matWoodCounter);
+counter.position.set(0.23, 0.90-0.0175, 1.27); counter.castShadow=true; counter.receiveShadow=true; scene.add(counter);
+
+const sinkProfile = [];
+sinkProfile.push(new THREE.Vector2(0.001,0.0));
+sinkProfile.push(new THREE.Vector2(0.140,0.0));
+sinkProfile.push(new THREE.Vector2(0.148,0.004));
+sinkProfile.push(new THREE.Vector2(0.165,0.06));
+sinkProfile.push(new THREE.Vector2(0.185,0.115));
+sinkProfile.push(new THREE.Vector2(0.200,0.12));
+sinkProfile.push(new THREE.Vector2(0.200,0.125));
+sinkProfile.push(new THREE.Vector2(0.192,0.125));
+sinkProfile.push(new THREE.Vector2(0.190,0.115));
+sinkProfile.push(new THREE.Vector2(0.170,0.055));
+sinkProfile.push(new THREE.Vector2(0.120,0.008));
+sinkProfile.push(new THREE.Vector2(0.001,0.006));
+const sinkGeo = new THREE.LatheGeometry(sinkProfile, 48); sinkGeo.scale(0.82,1,1);
+const sink = new THREE.Mesh(sinkGeo, matGreyStone);
+sink.position.set(0.20, 0.90, 1.27); sink.castShadow=true; sink.receiveShadow=true; scene.add(sink);
+
+const sinkHole = new THREE.Mesh(new THREE.CylinderGeometry(0.020,0.020,0.003,16), matBlackMetal);
+sinkHole.position.set(0.20, 0.907, 1.27); scene.add(sinkHole);
+
+// Смесител за мивка (черен, стенен на x=0)
+const sinkMixerBody = new THREE.Mesh(new RoundedBoxGeometry(0.05,0.05,0.02,4,0.005), matBlackMetal);
+sinkMixerBody.position.set(0.02, 1.05, 1.27); scene.add(sinkMixerBody);
+const sinkMixerSpout = new THREE.Mesh(new THREE.CylinderGeometry(0.012,0.014,0.14,16), matBlackMetal);
+sinkMixerSpout.rotation.z = Math.PI/2; sinkMixerSpout.rotation.y = Math.PI/2;
+sinkMixerSpout.position.set(0.09, 1.04, 1.27); scene.add(sinkMixerSpout);
+const sinkMixerHandle = new THREE.Mesh(new THREE.BoxGeometry(0.02,0.06,0.04), matBlackMetal);
+sinkMixerHandle.position.set(0.02, 1.10, 1.27); scene.add(sinkMixerHandle);
+
+// Огледало Ø60, център (Z=1.27, Y=1.50)
+const mirrorDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.30,0.30,0.008,64), matMirror);
+mirrorDisc.rotation.z = Math.PI/2; mirrorDisc.position.set(0.018, 1.50, 1.27); scene.add(mirrorDisc);
+const mirrorRim = new THREE.Mesh(new THREE.TorusGeometry(0.30,0.012,12,64), matBlackMetal);
+mirrorRim.rotation.y = Math.PI/2; mirrorRim.position.set(0.022, 1.50, 1.27); scene.add(mirrorRim);
+const mirrorLED = new THREE.Mesh(new THREE.TorusGeometry(0.29,0.004,8,64), matLED);
+mirrorLED.rotation.y = Math.PI/2; mirrorLED.position.set(0.028, 1.50, 1.27); scene.add(mirrorLED);
+
+// ===== МОНОБЛОК DANTE COMPACT 5583P =====
+// X=0.12..0.48 (36см), Z=0..0.555 (55.5см), H=0.837м
+// Казанче при Z=0..0.135 (към горната стена), чиния Z=0.135..0.555
+const toilet = new THREE.Group();
+toilet.position.set(0.12, 0, 0);
+scene.add(toilet);
+
+const tank = new THREE.Mesh(new RoundedBoxGeometry(0.36, 0.82, 0.135, 4, 0.015), matCeramic);
+tank.position.set(0.18, 0.41, 0.0675);
+tank.castShadow=true; tank.receiveShadow=true; toilet.add(tank);
+
+const tankLid = new THREE.Mesh(new RoundedBoxGeometry(0.365, 0.015, 0.14, 4, 0.006), matCeramic);
+tankLid.position.set(0.18, 0.8275, 0.0675); tankLid.castShadow=true; toilet.add(tankLid);
+
+const btnGeom = new THREE.CylinderGeometry(0.024,0.024,0.004,24);
+const btn1 = new THREE.Mesh(btnGeom, matBlackMetal);
+btn1.position.set(0.18-0.036, 0.837, 0.0675); toilet.add(btn1);
+const btn2 = new THREE.Mesh(btnGeom, matBlackMetal);
+btn2.position.set(0.18+0.036, 0.837, 0.0675); toilet.add(btn2);
+
+const bowl = new THREE.Mesh(new RoundedBoxGeometry(0.36, 0.42, 0.42, 6, 0.04), matCeramic);
+bowl.position.set(0.18, 0.21, 0.345); bowl.castShadow=true; bowl.receiveShadow=true; toilet.add(bowl);
+
+const seat = new THREE.Mesh(new RoundedBoxGeometry(0.34, 0.025, 0.40, 6, 0.010), matCeramic);
+seat.position.set(0.18, 0.4325, 0.345); seat.castShadow=true; toilet.add(seat);
+
+const toiletLid = new THREE.Mesh(new RoundedBoxGeometry(0.33, 0.015, 0.39, 6, 0.008), matCeramic);
+toiletLid.position.set(0.18, 0.4525, 0.345); toiletLid.castShadow=true; toilet.add(toiletLid);
+
+const drainPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.028,0.028,0.08,16), matBlackMetal);
+drainPipe.rotation.x = Math.PI/2; drainPipe.position.set(0.18, 0.18, 0.01); toilet.add(drainPipe);
+
+// ===== ДУШ СИСТЕМА — СМЕСИТЕЛ И ПИТА В СРЕДАТА НА 90 СМ ЗАДНА СТЕНА (X=0.98) =====
+const MX = 0.98; // средата на X=0.53..1.43
+
+const mixerBody = new THREE.Mesh(new RoundedBoxGeometry(0.14,0.08,0.06,4,0.008), matBlackMetal);
+mixerBody.position.set(MX, 1.05, 0.03); mixerBody.castShadow=true; scene.add(mixerBody);
+
+const mixerCartridge = new THREE.Mesh(new THREE.CylinderGeometry(0.022,0.022,0.09,16), matBlackMetal);
+mixerCartridge.rotation.x = Math.PI/2; mixerCartridge.position.set(MX, 1.05, 0.08); scene.add(mixerCartridge);
+
+// Рамо от стената към +Z (в душ зоната)
+const showerArm = new THREE.Mesh(new THREE.CylinderGeometry(0.012,0.012,0.42,12), matBlackMetal);
+showerArm.rotation.x = Math.PI/2; showerArm.position.set(MX, 2.10, 0.21); scene.add(showerArm);
+
+// Душ пита Ø30 на Z=0.42, височина 2.08
+const showerHead = new THREE.Mesh(new THREE.CylinderGeometry(0.15,0.15,0.015,32), matBlackMetal);
+showerHead.position.set(MX, 2.08, 0.42); showerHead.castShadow=true; scene.add(showerHead);
+for (let i=0;i<12;i++){
+  const a = (i/12)*Math.PI*2;
+  const noz = new THREE.Mesh(new THREE.CylinderGeometry(0.004,0.004,0.002,6),
+    new THREE.MeshStandardMaterial({color:0x333333, roughness:0.5}));
+  noz.position.set(MX+Math.cos(a)*0.10, 2.07, 0.42+Math.sin(a)*0.10); scene.add(noz);
+}
+
+// Ръчен душ + маркуч
+const handHolder = new THREE.Mesh(new THREE.BoxGeometry(0.04,0.06,0.02), matBlackMetal);
+handHolder.position.set(MX, 1.35, 0.01); scene.add(handHolder);
+const handShower = new THREE.Mesh(new THREE.CylinderGeometry(0.016,0.024,0.20,16), matBlackMetal);
+handShower.position.set(MX, 1.30, 0.06); scene.add(handShower);
+const hoseCurve = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(MX, 1.20, 0.06),
+  new THREE.Vector3(MX-0.02, 1.00, 0.05),
+  new THREE.Vector3(MX-0.05, 0.85, 0.03),
+  new THREE.Vector3(MX-0.03, 1.05, 0.03)
+]);
+const hose = new THREE.Mesh(new THREE.TubeGeometry(hoseCurve,24,0.005,8,false), matBlackMetal);
+scene.add(hose);
+
+// ===== 3 РАФТА 20×10 (горен десен ъгъл, X=1.33, Z=0.05) =====
+[1.20,1.50,1.80].forEach(y=>{
+  const shelf = new THREE.Mesh(new RoundedBoxGeometry(0.20,0.015,0.10,4,0.002), matBlackMetal);
+  shelf.position.set(1.33, y, 0.05); shelf.castShadow=true; scene.add(shelf);
+  for (const sx of [-0.08, 0.08]){
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.01,0.01,0.08), matBlackMetal);
+    brace.position.set(1.33+sx, y-0.01, 0.05); scene.add(brace);
+  }
+});
+
+// ===== ЛИНЕЕН СИФОН 60×5 (дясна стена X=1.405, Z=0..0.60) =====
+const drainFrame = new THREE.Mesh(new RoundedBoxGeometry(0.05,0.008,0.60,4,0.002), matBlackMetal);
+drainFrame.position.set(W-0.025, 0.006, 0.30); scene.add(drainFrame);
+const grate = new THREE.Mesh(new THREE.BoxGeometry(0.045,0.002,0.58),
+  new THREE.MeshStandardMaterial({color:0x2a2a2a, metalness:0.8, roughness:0.4}));
+grate.position.set(W-0.025, 0.011, 0.30); scene.add(grate);
+
+// ===== Г-ОБРАЗНА ДУШ ПРЕГРАДА =====
+const glassGroup = new THREE.Group(); scene.add(glassGroup);
+
+// F20 — X=0.53, Z=0..0.20, център Z=0.10
+const F20 = new THREE.Mesh(new THREE.BoxGeometry(0.008,2.00,0.20), matGlass);
+F20.position.set(0.53, 1.00, 0.10); F20.castShadow=true; glassGroup.add(F20);
+const F20Edge = new THREE.Mesh(new THREE.BoxGeometry(0.015,2.00,0.015), matBlackMetal);
+F20Edge.position.set(0.53, 1.00, 0.005); glassGroup.add(F20Edge);
+const F20Seal = new THREE.Mesh(new THREE.BoxGeometry(0.010,0.015,0.20), matBlackMetal);
+F20Seal.position.set(0.53, 0.007, 0.10); glassGroup.add(F20Seal);
+
+// A50 — шарнир (0.53, 0.20), extends +Z local
+const A50Pivot = new THREE.Group(); A50Pivot.position.set(0.53, 0, 0.20); glassGroup.add(A50Pivot);
+const A50 = new THREE.Mesh(new THREE.BoxGeometry(0.008,2.00,0.50), matGlass);
+A50.position.set(0, 1.00, 0.25); A50.castShadow=true; A50Pivot.add(A50);
+const A50Seal = new THREE.Mesh(new THREE.BoxGeometry(0.010,0.015,0.50), matBlackMetal);
+A50Seal.position.set(0, 0.007, 0.25); A50Pivot.add(A50Seal);
+for (const hy of [0.04, 1.96]){
+  const h = new THREE.Mesh(new THREE.CylinderGeometry(0.012,0.012,0.08,12), matBlackMetal);
+  h.position.set(0, hy, 0); A50Pivot.add(h);
+}
+
+// B50 — шарнир при A50 far end (local Z=0.50), малък X offset за да не се бият стъклата
+const B50Pivot = new THREE.Group(); B50Pivot.position.set(0, 0, 0.50); A50Pivot.add(B50Pivot);
+const B50 = new THREE.Mesh(new THREE.BoxGeometry(0.008,2.00,0.50), matGlass);
+B50.position.set(0.012, 1.00, 0.25); B50.castShadow=true; B50Pivot.add(B50);
+const B50Seal = new THREE.Mesh(new THREE.BoxGeometry(0.010,0.015,0.50), matBlackMetal);
+B50Seal.position.set(0.012, 0.007, 0.25); B50Pivot.add(B50Seal);
+for (const hy of [0.04, 1.96]){
+  const h = new THREE.Mesh(new THREE.CylinderGeometry(0.012,0.012,0.08,12), matBlackMetal);
+  h.position.set(0, hy, 0); B50Pivot.add(h);
+}
+
+// H90 — шарнир при дясната стена (1.43, 1.20), extends -X local
+const H90Pivot = new THREE.Group(); H90Pivot.position.set(W, 0, 1.20); glassGroup.add(H90Pivot);
+const H90 = new THREE.Mesh(new THREE.BoxGeometry(0.90,2.00,0.008), matGlass);
+H90.position.set(-0.45, 1.00, 0); H90.castShadow=true; H90Pivot.add(H90);
+const H90Seal = new THREE.Mesh(new THREE.BoxGeometry(0.90,0.015,0.010), matBlackMetal);
+H90Seal.position.set(-0.45, 0.007, 0); H90Pivot.add(H90Seal);
+for (const hy of [0.04, 1.96]){
+  const h = new THREE.Mesh(new THREE.CylinderGeometry(0.012,0.012,0.08,12), matBlackMetal);
+  h.position.set(0, hy, 0); H90Pivot.add(h);
+}
+const H90FreeEdge = new THREE.Mesh(new THREE.BoxGeometry(0.012,2.00,0.015), matBlackMetal);
+H90FreeEdge.position.set(-0.90, 1.00, 0); H90Pivot.add(H90FreeEdge);
+
+// ===== СГЪВАНЕ =====
+let isOpen = false;
+function setShowerState(open){
+  isOpen = open;
+  const btn = document.getElementById('toggleBtn');
+  if (!open){
+    A50Pivot.rotation.y = 0;
+    B50Pivot.rotation.y = 0;
+    H90Pivot.rotation.y = 0;
+    btn.textContent='Кабина: ЗАТВОРЕНА'; btn.style.background='#2a6f4e'; btn.style.borderColor='#2a6f4e';
+  } else {
+    A50Pivot.rotation.y = Math.PI/2;   // A50 -> +X (в душ зоната)
+    B50Pivot.rotation.y = Math.PI;     // B50 сгъва се обратно върху A50
+    H90Pivot.rotation.y = -Math.PI/2;  // H90 -> -Z (до дясната стена, към горната стена)
+    btn.textContent='Кабина: ОТВОРЕНА'; btn.style.background='#c17a3f'; btn.style.borderColor='#c17a3f';
+  }
+}
+
+// ===== КАМЕРИ =====
+const cameras = {
+  cam1: { pos:[0.95,1.55,1.50], target:[0.72,1.10,0.65], fov:78 }, // от входа
+  cam2: { pos:[1.30,1.65,0.80], target:[0.35,1.05,1.20], fov:72 }, // от душ зоната
+  cam3: { pos:[0.55,1.35,0.90], target:[0.30,0.55,0.28], fov:65 }, // към моноблока
+  cam4: { pos:[0.70,1.55,0.85], target:[0.18,1.10,1.27], fov:62 }, // към мивката
+  cam5: { pos:[0.715,5.0,0.815], target:[0.715,0,0.81], fov:26 },  // план
+  cam6: { pos:[1.35,2.15,1.50], target:[0.60,0.85,0.55], fov:82 } // изометрия
+};
+function setCam(name){
+  const c = cameras[name];
+  document.querySelectorAll('#ui button:not(#toggleBtn):not(#saveBtn)').forEach(b=>b.classList.remove('active'));
+  document.getElementById(name).classList.add('active');
+  camera.fov = c.fov; camera.updateProjectionMatrix();
+  camera.position.set(...c.pos);
+  controls.target.set(...c.target);
+  if (name==='cam5') camera.up.set(0,0,-1); else camera.up.set(0,1,0);
+  ceiling.visible = !(name==='cam5' || name==='cam6');
+  controls.update();
+}
+['cam1','cam2','cam3','cam4','cam5','cam6'].forEach(id=>{
+  document.getElementById(id).addEventListener('click', ()=>setCam(id));
+});
+document.getElementById('toggleBtn').addEventListener('click', ()=>setShowerState(!isOpen));
+
+document.getElementById('saveBtn').addEventListener('click', ()=>{
+  renderer.render(scene, camera);
+  const link = document.createElement('a');
+  link.download = 'banya-' + Date.now() + '.png';
+  link.href = renderer.domElement.toDataURL('image/png');
+  link.click();
+});
+
+addEventListener('resize', ()=>{
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+setCam('cam1');
+setShowerState(false);
+document.getElementById('loading').style.display='none';
+
+function animate(){ requestAnimationFrame(animate); controls.update(); renderer.render(scene,camera); }
+animate();
+</script>
+</body>
+</html>
